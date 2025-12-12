@@ -1,6 +1,8 @@
 package com.example.campusexpense.ui.fragments;
+
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -9,11 +11,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
+
+import androidx.appcompat.widget.SearchView;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -28,85 +32,110 @@ import com.example.campusexpense.data.model.Category;
 import com.example.campusexpense.data.model.Expense;
 import com.example.campusexpense.ui.expense.CategoryExpenseAdapter;
 import com.example.campusexpense.ui.expense.ExpenseRecyclerAdapter;
+import com.example.campusexpense.utils.NetworkUtils;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.textfield.TextInputEditText;
+
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
 
 public class ExpenseFragment extends Fragment {
 
     private RecyclerView recyclerView;
-    private FloatingActionButton fabAdd;
+    private CategoryExpenseAdapter categoryAdapter;
+    private ExpenseRecyclerAdapter expenseAdapter;
+    private List<CategoryExpenseAdapter.CategoryExpenseItem> categoryExpenseList = new ArrayList<>();
+    private List<Expense> expenseList = new ArrayList<>();
+    private List<Category> categoryList = new ArrayList<>();
+
     private TabLayout tabLayout;
-    private Spinner monthSpinner;
-    private Spinner categoryFilterSpinner;
-    private TextView totalExpenseText;
-    private TextView expenseCountText;
-    private TextView emptyView;
+    private Spinner monthSpinner, categoryFilterSpinner;
+    private TextView totalExpenseText, expenseCountText, emptyView, offlineBanner;
+    private SearchView searchView;
+    private FloatingActionButton fabAddExpense;
 
     private ExpenseDao expenseDao;
     private CategoryDao categoryDao;
     private BudgetDao budgetDao;
-    private SharedPreferences sharedPreferences;
-    private int currentUserId;
 
-    private CategoryExpenseAdapter categoryAdapter;
-    private ExpenseRecyclerAdapter expenseAdapter;
-
-    private List<Category> categoryList;
-    private List<CategoryExpenseAdapter.CategoryExpenseItem> categoryExpenseList;
-    private List<Expense> expenseList;
-
-    private int currentMonth;
-    private int currentYear;
-    private int selectedCategoryId = -1;
+    private int currentUserId = -1;
     private int currentTab = 0;
+    private int currentMonth, currentYear;
+    private int selectedCategoryId = -1;
+    private BottomSheetDialog currentBottomSheet;
 
-    @Nullable
+    public ExpenseFragment() { }
+
     @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        AppDatabase db = AppDatabase.getInstance(requireContext());
+        expenseDao = db.expenseDao();
+        categoryDao = db.categoryDao();
+        budgetDao = db.budgetDao();
+
+        SharedPreferences sharedPreferences = requireActivity().getSharedPreferences("UserSession", Context.MODE_PRIVATE);
+        currentUserId = sharedPreferences.getInt("userId", -1);
+    }
+
+    @Override
+    public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_expense, container, false);
 
         recyclerView = view.findViewById(R.id.recyclerView);
-        fabAdd = view.findViewById(R.id.fabAdd);
         tabLayout = view.findViewById(R.id.tabLayout);
         monthSpinner = view.findViewById(R.id.monthSpinner);
         categoryFilterSpinner = view.findViewById(R.id.categoryFilterSpinner);
         totalExpenseText = view.findViewById(R.id.totalExpenseText);
         expenseCountText = view.findViewById(R.id.expenseCountText);
         emptyView = view.findViewById(R.id.emptyView);
-
-        sharedPreferences = requireContext().getSharedPreferences("UserSession", 0);
-        currentUserId = sharedPreferences.getInt("userId", -1);
-
-        AppDatabase database = AppDatabase.getInstance(requireContext());
-        expenseDao = database.expenseDao();
-        categoryDao = database.categoryDao();
-        budgetDao = database.budgetDao();
-
-        categoryList = new ArrayList<>();
-        categoryExpenseList = new ArrayList<>();
-        expenseList = new ArrayList<>();
-
-        Calendar calendar = Calendar.getInstance();
-        currentMonth = calendar.get(Calendar.MONTH);
-        currentYear = calendar.get(Calendar.YEAR);
+        searchView = view.findViewById(R.id.searchView);
+        fabAddExpense = view.findViewById(R.id.fabAddExpense);
+        offlineBanner = view.findViewById(R.id.offlineBanner);
 
         setupTabs();
         setupSpinners();
         setupRecyclerView();
-
-        fabAdd.setOnClickListener(v -> showAddDialog());
-
-        refreshData();
+        setupSearch();
+        setupFab();
+        
+        checkNetworkStatus();
 
         return view;
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        checkNetworkStatus();
+        refreshData();
+    }
+    
+    private void checkNetworkStatus() {
+        if (!NetworkUtils.isNetworkAvailable(requireContext())) {
+            offlineBanner.setVisibility(View.VISIBLE);
+        } else {
+            offlineBanner.setVisibility(View.GONE);
+        }
+    }
+
+    private void setupFab() {
+        fabAddExpense.setOnClickListener(v -> {
+            if (getActivity() != null) {
+                getParentFragmentManager().beginTransaction()
+                        .replace(R.id.fragment_container, new AddFragment())
+                        .addToBackStack(null)
+                        .commit();
+            }
+        });
     }
 
     private void setupTabs() {
@@ -125,6 +154,22 @@ public class ExpenseFragment extends Fragment {
 
             @Override
             public void onTabReselected(TabLayout.Tab tab) {}
+        });
+    }
+
+    private void setupSearch() {
+        searchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
+            @Override
+            public boolean onQueryTextSubmit(String query) {
+                refreshData();
+                return true;
+            }
+
+            @Override
+            public boolean onQueryTextChange(String newText) {
+                refreshData();
+                return true;
+            }
         });
     }
 
@@ -200,6 +245,7 @@ public class ExpenseFragment extends Fragment {
     }
 
     private void refreshData() {
+        String query = searchView.getQuery().toString();
         Calendar calendar = Calendar.getInstance();
         calendar.set(currentYear, currentMonth, 1, 0, 0, 0);
         calendar.set(Calendar.MILLISECOND, 0);
@@ -209,64 +255,67 @@ public class ExpenseFragment extends Fragment {
         calendar.add(Calendar.MILLISECOND, -1);
         long endDate = calendar.getTimeInMillis();
 
-        if (currentTab == 0) {
-            refreshCategoryData(startDate, endDate);
-        } else {
-            refreshDateData(startDate, endDate);
-        }
+        new Thread(() -> {
+            List<Expense> allExpensesInDateRange;
+            if (!TextUtils.isEmpty(query)) {
+                allExpensesInDateRange = expenseDao.searchExpenses(currentUserId, query, startDate, endDate, selectedCategoryId);
+            } else {
+                if (selectedCategoryId == -1) {
+                    allExpensesInDateRange = expenseDao.getExpensesByDateRange(currentUserId, startDate, endDate);
+                } else {
+                    allExpensesInDateRange = expenseDao.getExpensesByCategoryAndDateRange(currentUserId, selectedCategoryId, startDate, endDate);
+                }
+            }
+
+            getActivity().runOnUiThread(() -> {
+                if (currentTab == 0) {
+                    processCategoryData(allExpensesInDateRange, startDate, endDate);
+                } else {
+                    processDateData(allExpensesInDateRange, startDate, endDate);
+                }
+            });
+        }).start();
     }
 
-    private void refreshCategoryData(long startDate, long endDate) {
+    private void processCategoryData(List<Expense> expenses, long startDate, long endDate) {
         categoryList.clear();
         categoryList.addAll(categoryDao.getAll());
 
         categoryExpenseList.clear();
+        Map<Integer, CategoryExpenseAdapter.CategoryExpenseItem> itemMap = new HashMap<>();
 
-        List<Category> categories = new ArrayList<>();
-        if (selectedCategoryId == -1) {
-            categories.addAll(categoryList);
-        } else {
-            for (Category cat : categoryList) {
-                if (cat.getId() == selectedCategoryId) {
-                    categories.add(cat);
-                    break;
+        for (Expense expense : expenses) {
+            CategoryExpenseAdapter.CategoryExpenseItem item = itemMap.get(expense.getCategoryId());
+            if (item == null) {
+                Category category = categoryDao.getById(expense.getCategoryId());
+                if (category != null) {
+                    item = new CategoryExpenseAdapter.CategoryExpenseItem(category.getId(), category.getName(), 0, 0, null);
+                    itemMap.put(category.getId(), item);
                 }
             }
-        }
-
-        for (Category category : categories) {
-            List<Expense> expenses = expenseDao.getExpensesByCategoryAndDateRange(currentUserId, category.getId(), startDate, endDate);
-
-            Double total = expenseDao.getTotalExpensesByCategoryAndDateRange(currentUserId, category.getId(), startDate, endDate);
-            double totalExpense = total != null ? total : 0.0;
-
-            if (totalExpense > 0 || selectedCategoryId != -1) {
-                Budget budget = budgetDao.getBudgetByCategoryAndUser(currentUserId, category.getId());
-                categoryExpenseList.add(new CategoryExpenseAdapter.CategoryExpenseItem(
-                        category.getId(),
-                        category.getName(),
-                        totalExpense,
-                        expenses.size(),
-                        budget
-                ));
+            if (item != null) {
+                item.totalExpense += expense.getAmount();
+                item.expenseCount++;
             }
         }
+        
+        // Get budgets
+        for(CategoryExpenseAdapter.CategoryExpenseItem item : itemMap.values()){
+            item.budget = budgetDao.getBudgetByCategoryAndUser(currentUserId, item.categoryId);
+        }
+
+        categoryExpenseList.addAll(itemMap.values());
 
         recyclerView.setAdapter(categoryAdapter);
         categoryAdapter.notifyDataSetChanged();
 
-        updateStatistics(startDate, endDate);
+        updateStatistics(expenses);
         updateEmptyView();
     }
 
-    private void refreshDateData(long startDate, long endDate) {
-        if (selectedCategoryId == -1) {
-            expenseList.clear();
-            expenseList.addAll(expenseDao.getExpensesByDateRange(currentUserId, startDate, endDate));
-        } else {
-            expenseList.clear();
-            expenseList.addAll(expenseDao.getExpensesByCategoryAndDateRange(currentUserId, selectedCategoryId, startDate, endDate));
-        }
+    private void processDateData(List<Expense> expenses, long startDate, long endDate) {
+        expenseList.clear();
+        expenseList.addAll(expenses);
 
         categoryList.clear();
         categoryList.addAll(categoryDao.getAll());
@@ -275,17 +324,16 @@ public class ExpenseFragment extends Fragment {
         recyclerView.setAdapter(expenseAdapter);
         expenseAdapter.updateExpenses(expenseList);
 
-        updateStatistics(startDate, endDate);
+        updateStatistics(expenses);
         updateEmptyView();
     }
 
-    private void updateStatistics(long startDate, long endDate) {
-        Double total = selectedCategoryId == -1 ?
-                expenseDao.getTotalExpensesByDateRange(currentUserId, startDate, endDate) :
-                expenseDao.getTotalExpensesByCategoryAndDateRange(currentUserId, selectedCategoryId, startDate, endDate);
-
-        double totalExpense = total != null ? total : 0.0;
-        int count = expenseList.size();
+    private void updateStatistics(List<Expense> expenses) {
+        double totalExpense = 0;
+        for (Expense e : expenses) {
+            totalExpense += e.getAmount();
+        }
+        int count = expenses.size();
 
         NumberFormat currencyFormat = NumberFormat.getCurrencyInstance(Locale.getDefault());
         totalExpenseText.setText(currencyFormat.format(totalExpense));
@@ -304,205 +352,38 @@ public class ExpenseFragment extends Fragment {
             recyclerView.setVisibility(View.VISIBLE);
         }
     }
-
-    private void showAddDialog() {
-        categoryList.clear();
-        categoryList.addAll(categoryDao.getAll());
-
-        if (categoryList.isEmpty()) {
-            Toast.makeText(requireContext(), "Please add categories first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext());
-        View dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_expense, null);
-
-        Spinner categorySpinner = dialogView.findViewById(R.id.categorySpinner);
-        TextInputEditText amountInput = dialogView.findViewById(R.id.amountInput);
-        TextInputEditText descriptionInput = dialogView.findViewById(R.id.descriptionInput);
-        Button dateButton = dialogView.findViewById(R.id.dateButton);
-        Button saveButton = dialogView.findViewById(R.id.saveButton);
-        Button cancelButton = dialogView.findViewById(R.id.cancelButton);
-
-        List<String> categoryNames = new ArrayList<>();
-        for (Category cat : categoryList) {
-            categoryNames.add(cat.getName());
-        }
-
-        ArrayAdapter<String> categoryAdapter = new ArrayAdapter<>(requireContext(),
-                android.R.layout.simple_spinner_item, categoryNames);
-        categoryAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        categorySpinner.setAdapter(categoryAdapter);
-
-        Calendar calendar = Calendar.getInstance();
-        SimpleDateFormat dateFormat = new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault());
-        dateButton.setText(getString(R.string.select_date));
-        long[] selectedDate = {calendar.getTimeInMillis()};
-
-        dateButton.setOnClickListener(v -> {
-            DatePickerDialog datePickerDialog = new DatePickerDialog(requireContext(),
-                    (view, year, month, dayOfMonth) -> {
-                        calendar.set(year, month, dayOfMonth);
-                        selectedDate[0] = calendar.getTimeInMillis();
-                        dateButton.setText(dateFormat.format(calendar.getTime()));
-                    },
-                    calendar.get(Calendar.YEAR),
-                    calendar.get(Calendar.MONTH),
-                    calendar.get(Calendar.DAY_OF_MONTH));
-            datePickerDialog.show();
-        });
-
-        builder.setView(dialogView);
-        AlertDialog dialog = builder.create();
-
-        saveButton.setOnClickListener(v -> {
-            int categoryPosition = categorySpinner.getSelectedItemPosition();
-            String amountStr = amountInput.getText().toString().trim();
-            String description = descriptionInput.getText().toString().trim();
-
-            if (TextUtils.isEmpty(amountStr)) {
-                Toast.makeText(requireContext(), "Please enter amount", Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            double amount;
-            try {
-                amount = Double.parseDouble(amountStr);
-                if (amount <= 0) {
-                    Toast.makeText(requireContext(), "Amount must be greater than 0", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-            } catch (NumberFormatException e) {
-                Toast.makeText(requireContext(), "Invalid amount", Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            Category selectedCategory = categoryList.get(categoryPosition);
-            Expense expense = new Expense(currentUserId, selectedCategory.getId(), amount, description, selectedDate[0]);
-            expenseDao.insert(expense);
-
-            refreshData();
-            dialog.dismiss();
-            Toast.makeText(requireContext(), R.string.expense_added, Toast.LENGTH_SHORT).show();
-        });
-
-        cancelButton.setOnClickListener(v -> dialog.dismiss());
-        dialog.show();
-    }
-
-    private void showEditDialog(Expense expense) {
-        categoryList.clear();
-        categoryList.addAll(categoryDao.getAll());
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext());
-        View dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_expense, null);
-
-        Spinner categorySpinner = dialogView.findViewById(R.id.categorySpinner);
-        TextInputEditText amountInput = dialogView.findViewById(R.id.amountInput);
-        TextInputEditText descriptionInput = dialogView.findViewById(R.id.descriptionInput);
-        Button dateButton = dialogView.findViewById(R.id.dateButton);
-        Button saveButton = dialogView.findViewById(R.id.saveButton);
-        Button cancelButton = dialogView.findViewById(R.id.cancelButton);
-
-        List<String> categoryNames = new ArrayList<>();
-        for (Category cat : categoryList) {
-            categoryNames.add(cat.getName());
-        }
-
-        ArrayAdapter<String> categoryAdapter = new ArrayAdapter<>(requireContext(),
-                android.R.layout.simple_spinner_item, categoryNames);
-        categoryAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        categorySpinner.setAdapter(categoryAdapter);
-
-        int categoryIndex = -1;
-        for (int i = 0; i < categoryList.size(); i++) {
-            if (categoryList.get(i).getId() == expense.getCategoryId()) {
-                categoryIndex = i;
-                break;
-            }
-        }
-        if (categoryIndex >= 0) {
-            categorySpinner.setSelection(categoryIndex);
-        }
-        categorySpinner.setEnabled(false);
-
-        amountInput.setText(String.valueOf(expense.getAmount()));
-        descriptionInput.setText(expense.getDescription());
-
-        Calendar calendar = Calendar.getInstance();
-        calendar.setTimeInMillis(expense.getDate());
-        SimpleDateFormat dateFormat = new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault());
-        dateButton.setText(dateFormat.format(calendar.getTime()));
-        long[] selectedDate = {expense.getDate()};
-
-        dateButton.setOnClickListener(v -> {
-            DatePickerDialog datePickerDialog = new DatePickerDialog(requireContext(),
-                    (view, year, month, dayOfMonth) -> {
-                        calendar.set(year, month, dayOfMonth);
-                        selectedDate[0] = calendar.getTimeInMillis();
-                        dateButton.setText(dateFormat.format(calendar.getTime()));
-                    },
-                    calendar.get(Calendar.YEAR),
-                    calendar.get(Calendar.MONTH),
-                    calendar.get(Calendar.DAY_OF_MONTH));
-            datePickerDialog.show();
-        });
-
-        builder.setView(dialogView);
-        AlertDialog dialog = builder.create();
-
-        saveButton.setOnClickListener(v -> {
-            String amountStr = amountInput.getText().toString().trim();
-            String description = descriptionInput.getText().toString().trim();
-
-            if (TextUtils.isEmpty(amountStr)) {
-                Toast.makeText(requireContext(), "Please enter amount", Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            double amount;
-            try {
-                amount = Double.parseDouble(amountStr);
-                if (amount <= 0) {
-                    Toast.makeText(requireContext(), "Amount must be greater than 0", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-            } catch (NumberFormatException e) {
-                Toast.makeText(requireContext(), "Invalid amount", Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            expense.setAmount(amount);
-            expense.setDescription(description);
-            expense.setDate(selectedDate[0]);
-            expenseDao.update(expense);
-
-            refreshData();
-            dialog.dismiss();
-            Toast.makeText(requireContext(), R.string.expense_updated, Toast.LENGTH_SHORT).show();
-        });
-
-        cancelButton.setOnClickListener(v -> dialog.dismiss());
-        dialog.show();
-    }
-
-    private void showDeleteDialog(Expense expense) {
-        new AlertDialog.Builder(requireContext())
-                .setTitle(R.string.delete_expense)
-                .setMessage(R.string.confirm_delete_expense)
-                .setPositiveButton(R.string.delete, (dialog, which) -> {
-                    expenseDao.delete(expense);
-                    refreshData();
-                    Toast.makeText(requireContext(), R.string.expense_deleted, Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
+    
     private void showCategoryExpensesDialog(int categoryId, String categoryName) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext());
-        builder.setTitle(getString(R.string.expense_title, categoryName));
+        currentBottomSheet = new BottomSheetDialog(requireContext());
+        View sheetView = LayoutInflater.from(requireContext()).inflate(R.layout.layout_category_expenses_sheet, null);
 
+        TextView tvSheetTitle = sheetView.findViewById(R.id.tvSheetTitle);
+        ImageButton btnCloseSheet = sheetView.findViewById(R.id.btnCloseSheet);
+        RecyclerView rvCategoryExpenses = sheetView.findViewById(R.id.rvCategoryExpenses);
+        TextView tvNoExpenses = sheetView.findViewById(R.id.tvNoExpenses);
+
+        tvSheetTitle.setText(categoryName);
+        btnCloseSheet.setOnClickListener(v -> currentBottomSheet.dismiss());
+
+        // Setup RecyclerView inside Sheet
+        rvCategoryExpenses.setLayoutManager(new LinearLayoutManager(requireContext()));
+        // Use a new adapter instance for the sheet
+        ExpenseRecyclerAdapter sheetAdapter = new ExpenseRecyclerAdapter(new ArrayList<>(), categoryList, 
+                expense -> {
+                    // Handle item click inside sheet -> Edit
+                    // We don't dismiss the sheet, but show edit dialog on top
+                    // Or dismiss sheet then show edit dialog. Let's dismiss to keep it simple.
+                    currentBottomSheet.dismiss();
+                    showEditDialog(expense);
+                },
+                expense -> {
+                    // Handle long click -> Delete
+                     currentBottomSheet.dismiss();
+                    showDeleteDialog(expense);
+                });
+        rvCategoryExpenses.setAdapter(sheetAdapter);
+
+        // Fetch expenses for this category
         Calendar calendar = Calendar.getInstance();
         calendar.set(currentYear, currentMonth, 1, 0, 0, 0);
         calendar.set(Calendar.MILLISECOND, 0);
@@ -512,34 +393,124 @@ public class ExpenseFragment extends Fragment {
         calendar.add(Calendar.MILLISECOND, -1);
         long endDate = calendar.getTimeInMillis();
 
-        List<Expense> expenses = expenseDao.getExpensesByCategoryAndDateRange(currentUserId, categoryId, startDate, endDate);
-
-        if (expenses.isEmpty()) {
-            builder.setMessage(R.string.no_transactions);
-            builder.setPositiveButton(android.R.string.ok, null);
-            builder.show();
-            return;
-        }
-
-        StringBuilder message = new StringBuilder();
-        NumberFormat currencyFormat = NumberFormat.getCurrencyInstance(Locale.getDefault());
-        SimpleDateFormat dateFormat = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault());
-
-        for (Expense expense : expenses) {
-            message.append(dateFormat.format(new Date(expense.getDate())));
-            message.append(" - ");
-            message.append(currencyFormat.format(expense.getAmount()));
-            if (expense.getDescription() != null && !expense.getDescription().trim().isEmpty()) {
-                message.append("\n");
-                message.append(expense.getDescription());
+        new Thread(() -> {
+            List<Expense> catExpenses = expenseDao.getExpensesByCategoryAndDateRange(currentUserId, categoryId, startDate, endDate);
+            
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(() -> {
+                    if (catExpenses.isEmpty()) {
+                        tvNoExpenses.setVisibility(View.VISIBLE);
+                        rvCategoryExpenses.setVisibility(View.GONE);
+                    } else {
+                        tvNoExpenses.setVisibility(View.GONE);
+                        rvCategoryExpenses.setVisibility(View.VISIBLE);
+                        sheetAdapter.updateExpenses(catExpenses);
+                    }
+                });
             }
-            message.append("\n\n");
-        }
+        }).start();
 
-        builder.setMessage(message.toString());
-        builder.setPositiveButton(android.R.string.ok, null);
-        builder.show();
+        currentBottomSheet.setContentView(sheetView);
+        currentBottomSheet.show();
+    }
+
+    private void showEditDialog(Expense expense) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext());
+        View view = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_edit_expense, null);
+        
+        EditText etAmount = view.findViewById(R.id.etEditAmount);
+        Spinner spCategory = view.findViewById(R.id.spEditCategory);
+        EditText etDate = view.findViewById(R.id.etEditDate);
+        EditText etNote = view.findViewById(R.id.etEditNote);
+        Button btnSave = view.findViewById(R.id.btnSaveEdit);
+        Button btnCancel = view.findViewById(R.id.btnCancelEdit);
+
+        // Fill data
+        etAmount.setText(String.valueOf(expense.getAmount()));
+        etNote.setText(expense.getDescription());
+        
+        SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault());
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(expense.getDate());
+        etDate.setText(sdf.format(cal.getTime()));
+
+        // Setup Spinner
+        List<String> catNames = new ArrayList<>();
+        int selectedIndex = 0;
+        for (int i = 0; i < categoryList.size(); i++) {
+            Category c = categoryList.get(i);
+            catNames.add(c.getName());
+            if (c.getId() == expense.getCategoryId()) {
+                selectedIndex = i;
+            }
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, catNames);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spCategory.setAdapter(adapter);
+        spCategory.setSelection(selectedIndex);
+
+        // Setup Date Picker
+        etDate.setOnClickListener(v -> {
+            new DatePickerDialog(requireContext(), (view1, year, month, dayOfMonth) -> {
+                cal.set(year, month, dayOfMonth);
+                etDate.setText(sdf.format(cal.getTime()));
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+        });
+
+        builder.setView(view);
+        AlertDialog dialog = builder.create();
+
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        
+        btnSave.setOnClickListener(v -> {
+            String amountStr = etAmount.getText().toString();
+            if (TextUtils.isEmpty(amountStr)) {
+                etAmount.setError("Required");
+                return;
+            }
+
+            double newAmount = Double.parseDouble(amountStr);
+            String newNote = etNote.getText().toString();
+            int newCatIndex = spCategory.getSelectedItemPosition();
+            int newCatId = categoryList.get(newCatIndex).getId();
+            long newDate = cal.getTimeInMillis();
+
+            expense.setAmount(newAmount);
+            expense.setDescription(newNote);
+            expense.setCategoryId(newCatId);
+            expense.setDate(newDate);
+
+            new Thread(() -> {
+                expenseDao.update(expense);
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(() -> {
+                        refreshData();
+                        dialog.dismiss();
+                        Toast.makeText(requireContext(), "Expense updated", Toast.LENGTH_SHORT).show();
+                    });
+                }
+            }).start();
+        });
+
+        dialog.show();
+    }
+
+    private void showDeleteDialog(Expense expense) {
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Delete Expense")
+                .setMessage("Are you sure you want to delete this expense?")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    new Thread(() -> {
+                        expenseDao.delete(expense);
+                        if (getActivity() != null) {
+                            getActivity().runOnUiThread(() -> {
+                                refreshData();
+                                Toast.makeText(requireContext(), "Expense deleted", Toast.LENGTH_SHORT).show();
+                            });
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 }
-
-

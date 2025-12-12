@@ -12,7 +12,7 @@ import com.example.campusexpense.data.model.Category;
 import com.example.campusexpense.data.model.Expense;
 import com.example.campusexpense.data.model.User;
 
-@Database(entities = {User.class, Category.class, Budget.class, Expense.class}, version = 6, exportSchema = false)
+@Database(entities = {User.class, Category.class, Budget.class, Expense.class}, version = 7, exportSchema = false)
 public abstract class AppDatabase extends RoomDatabase {
 
     private static AppDatabase instance;

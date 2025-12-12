@@ -2,6 +2,11 @@ package com.example.campusexpense.ui.fragments;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -10,6 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
 
 import com.example.campusexpense.R;
@@ -20,6 +26,7 @@ import com.example.campusexpense.data.database.ExpenseDao;
 import com.example.campusexpense.data.model.Budget;
 import com.example.campusexpense.data.model.Category;
 import com.example.campusexpense.data.model.Expense;
+import com.example.campusexpense.utils.NetworkUtils;
 
 import java.util.Calendar;
 import java.util.HashMap;
@@ -36,6 +43,7 @@ public class HomeFragment extends Fragment {
 
     // Expense Distribution Section
     private LinearLayout distributionContainer;
+    private TextView offlineBanner;
 
     private TextView transactionCountText, avgPerDayText, budgetCountText;
     private TextView totalBudgetText, spentText, remainingText;
@@ -47,6 +55,9 @@ public class HomeFragment extends Fragment {
     private int userId = -1;
     private String username = "";
 
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+
     public HomeFragment() {}
 
     @Override
@@ -57,6 +68,7 @@ public class HomeFragment extends Fragment {
         welcomeText = view.findViewById(R.id.welcomeText);
         totalExpenseText = view.findViewById(R.id.totalExpenseText);
         currentMonthText = view.findViewById(R.id.currentMonthText);
+        offlineBanner = view.findViewById(R.id.offlineBanner);
 
         // Budget / Top Category
         topCategoryCard = view.findViewById(R.id.topCategoryCard);
@@ -89,6 +101,9 @@ public class HomeFragment extends Fragment {
 
         welcomeText.setText("Welcome, " + username);
 
+        // Initial check
+        checkNetworkStatus();
+
         if (userId != -1) {
             refreshData();
         }
@@ -99,16 +114,81 @@ public class HomeFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        registerNetworkCallback();
+        checkNetworkStatus(); // Ensure state is correct when resuming
         if (userId != -1) {
             refreshData();
         }
     }
 
     @Override
+    public void onPause() {
+        super.onPause();
+        unregisterNetworkCallback();
+    }
+
+    @Override
     public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
-        if (!hidden && userId != -1) {
-            refreshData();
+        if (!hidden) {
+            checkNetworkStatus();
+            if (userId != -1) {
+                refreshData();
+            }
+        }
+    }
+
+    private void checkNetworkStatus() {
+        if (!NetworkUtils.isNetworkAvailable(getContext())) {
+            offlineBanner.setVisibility(View.VISIBLE);
+        } else {
+            offlineBanner.setVisibility(View.GONE);
+        }
+    }
+
+    private void registerNetworkCallback() {
+        try {
+            if (getContext() == null) return;
+            connectivityManager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            
+            if (connectivityManager != null) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(@NonNull Network network) {
+                        if (getActivity() != null) {
+                            getActivity().runOnUiThread(() -> offlineBanner.setVisibility(View.GONE));
+                        }
+                    }
+
+                    @Override
+                    public void onLost(@NonNull Network network) {
+                        if (getActivity() != null) {
+                            getActivity().runOnUiThread(() -> offlineBanner.setVisibility(View.VISIBLE));
+                        }
+                    }
+                };
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                } else {
+                    NetworkRequest request = new NetworkRequest.Builder()
+                            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            .build();
+                    connectivityManager.registerNetworkCallback(request, networkCallback);
+                }
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void unregisterNetworkCallback() {
+        try {
+            if (connectivityManager != null && networkCallback != null) {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
         }
     }
 

@@ -68,4 +68,14 @@ public interface ExpenseDao {
 
     @Query("SELECT COUNT(*) FROM expenses WHERE userId = :userId AND date BETWEEN :startDate AND :endDate")
     int getExpenseCountByDateRange(int userId, long startDate, long endDate);
+
+    /**
+     * Searches for expenses where the description or the category name matches the query.
+     * It also filters by date range and optionally by a specific category.
+     */
+    @Query("SELECT e.* FROM expenses e JOIN categories c ON e.categoryId = c.id " +
+           "WHERE e.userId = :userId AND e.date BETWEEN :startDate AND :endDate " +
+           "AND (:selectedCategoryId = -1 OR e.categoryId = :selectedCategoryId) " + 
+           "AND (e.description LIKE '%' || :query || '%' OR c.name LIKE '%' || :query || '%')")
+    List<Expense> searchExpenses(int userId, String query, long startDate, long endDate, int selectedCategoryId);
 }

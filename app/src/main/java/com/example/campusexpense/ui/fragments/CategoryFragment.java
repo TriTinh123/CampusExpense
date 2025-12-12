@@ -1,8 +1,8 @@
 package com.example.campusexpense.ui.fragments;
 
-
-
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
@@ -37,7 +37,7 @@ public class CategoryFragment extends Fragment {
     private List<Category> categoryList;
     private CategoryDao categoryDao;
     private TextView emptyView;
-
+    private int userId = -1;
 
     @Nullable
     @Override
@@ -46,8 +46,12 @@ public class CategoryFragment extends Fragment {
         recyclerView = view.findViewById(R.id.recyclerView);
         fabAdd = view.findViewById(R.id.fabAdd);
         emptyView = view.findViewById(R.id.emptyView);
+        
         AppDatabase database = AppDatabase.getInstance(requireContext());
         categoryDao = database.categoryDao();
+
+        SharedPreferences sharedPreferences = requireContext().getSharedPreferences("UserSession", Context.MODE_PRIVATE);
+        userId = sharedPreferences.getInt("userId", -1);
 
         categoryList = new ArrayList<>();
         adapter = new CategoryRecyclerAdapter(
@@ -79,7 +83,8 @@ public class CategoryFragment extends Fragment {
                 Toast.makeText(requireContext(), "Please enter category name", Toast.LENGTH_SHORT).show();
                 return;
             }
-            Category category = new Category(name);
+            // Use the constructor with userId
+            Category category = new Category(name, userId);
             categoryDao.insert(category);
             refreshList();
             dialog.dismiss();
@@ -130,7 +135,10 @@ public class CategoryFragment extends Fragment {
 
     private void refreshList() {
         categoryList.clear();
-        categoryList.addAll(categoryDao.getAll());
+        if (userId != -1) {
+            // Load only user specific categories
+            categoryList.addAll(categoryDao.getCategoriesByUser(userId));
+        }
         adapter.notifyDataSetChanged();
 
         if (categoryList.isEmpty()) {
@@ -141,6 +149,4 @@ public class CategoryFragment extends Fragment {
             emptyView.setVisibility(View.GONE);
         }
     }
-
-
 }
